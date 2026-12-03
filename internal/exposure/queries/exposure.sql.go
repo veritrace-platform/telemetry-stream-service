@@ -8,7 +8,56 @@ package queries
 import (
 	"context"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+const insertShelfLifeAlert = `-- name: InsertShelfLifeAlert :exec
+INSERT INTO telemetry.shelf_life_alerts (
+    id, event_id, sscc, shipment_id, status, assessed_at, shelf_life_q10, label_expiration_date,
+    estimated_expiration_date, shelf_life_loss_hours, shelf_life_loss_percent, remaining_shelf_life_hours
+)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8,
+    $9, $10, $11, $12
+)
+ON CONFLICT DO NOTHING
+`
+
+type InsertShelfLifeAlertParams struct {
+	ID                      uuid.UUID
+	EventID                 uuid.UUID
+	Sscc                    string
+	ShipmentID              uuid.UUID
+	Status                  string
+	AssessedAt              time.Time
+	ShelfLifeQ10            float64
+	LabelExpirationDate     time.Time
+	EstimatedExpirationDate time.Time
+	ShelfLifeLossHours      float64
+	ShelfLifeLossPercent    float64
+	RemainingShelfLifeHours float64
+}
+
+// Records a shelf-life alert in the transaction that raised the status. A status is raised only once, so a conflict
+// means the alert is already recorded.
+func (q *Queries) InsertShelfLifeAlert(ctx context.Context, arg InsertShelfLifeAlertParams) error {
+	_, err := q.db.Exec(ctx, insertShelfLifeAlert,
+		arg.ID,
+		arg.EventID,
+		arg.Sscc,
+		arg.ShipmentID,
+		arg.Status,
+		arg.AssessedAt,
+		arg.ShelfLifeQ10,
+		arg.LabelExpirationDate,
+		arg.EstimatedExpirationDate,
+		arg.ShelfLifeLossHours,
+		arg.ShelfLifeLossPercent,
+		arg.RemainingShelfLifeHours,
+	)
+	return err
+}
 
 const raiseShelfLifeStatus = `-- name: RaiseShelfLifeStatus :execrows
 UPDATE telemetry.shipment_projection
@@ -134,4 +183,76 @@ func (q *Queries) ThermalExposure(ctx context.Context, arg ThermalExposureParams
 		&i.ExtraAgingSeconds,
 	)
 	return i, err
+}
+
+const visibleShelfLifeAlerts = `-- name: VisibleShelfLifeAlerts :many
+SELECT a.id, a.event_id, a.sscc, a.shipment_id, a.status, a.assessed_at, a.shelf_life_q10, a.label_expiration_date, a.estimated_expiration_date, a.shelf_life_loss_hours, a.shelf_life_loss_percent, a.remaining_shelf_life_hours, a.created_at, p.product_name, p.gtin, p.lot_number
+FROM telemetry.shelf_life_alerts a
+JOIN telemetry.shipment_projection p ON p.sscc = a.sscc
+WHERE p.participant_tenant_ids @> ARRAY[$1::uuid]
+  AND ($2::uuid IS NULL OR p.assigned_driver_id = $2::uuid)
+  AND ($3::text IS NULL OR a.status = $3::text)
+  AND ($4::uuid IS NULL OR a.id < $4::uuid)
+ORDER BY a.id DESC
+LIMIT $5
+`
+
+type VisibleShelfLifeAlertsParams struct {
+	TenantID  uuid.UUID
+	DriverID  *uuid.UUID
+	Status    *string
+	After     *uuid.UUID
+	PageLimit int32
+}
+
+type VisibleShelfLifeAlertsRow struct {
+	TelemetryShelfLifeAlert TelemetryShelfLifeAlert
+	ProductName             string
+	Gtin                    string
+	LotNumber               string
+}
+
+// A page of the shelf-life alerts of the shipments that a tenant takes part in, newest first. A driver sees only the
+// shipments assigned to it. status is 'REDUCED', 'EXPIRED', or NULL for both.
+func (q *Queries) VisibleShelfLifeAlerts(ctx context.Context, arg VisibleShelfLifeAlertsParams) ([]VisibleShelfLifeAlertsRow, error) {
+	rows, err := q.db.Query(ctx, visibleShelfLifeAlerts,
+		arg.TenantID,
+		arg.DriverID,
+		arg.Status,
+		arg.After,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VisibleShelfLifeAlertsRow
+	for rows.Next() {
+		var i VisibleShelfLifeAlertsRow
+		if err := rows.Scan(
+			&i.TelemetryShelfLifeAlert.ID,
+			&i.TelemetryShelfLifeAlert.EventID,
+			&i.TelemetryShelfLifeAlert.Sscc,
+			&i.TelemetryShelfLifeAlert.ShipmentID,
+			&i.TelemetryShelfLifeAlert.Status,
+			&i.TelemetryShelfLifeAlert.AssessedAt,
+			&i.TelemetryShelfLifeAlert.ShelfLifeQ10,
+			&i.TelemetryShelfLifeAlert.LabelExpirationDate,
+			&i.TelemetryShelfLifeAlert.EstimatedExpirationDate,
+			&i.TelemetryShelfLifeAlert.ShelfLifeLossHours,
+			&i.TelemetryShelfLifeAlert.ShelfLifeLossPercent,
+			&i.TelemetryShelfLifeAlert.RemainingShelfLifeHours,
+			&i.TelemetryShelfLifeAlert.CreatedAt,
+			&i.ProductName,
+			&i.Gtin,
+			&i.LotNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

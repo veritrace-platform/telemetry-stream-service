@@ -53,3 +53,29 @@ SET shelf_life_status = @status,
 WHERE sscc = @sscc
   AND array_position(ARRAY['INTACT', 'REDUCED', 'EXPIRED'], shelf_life_status)
       < array_position(ARRAY['INTACT', 'REDUCED', 'EXPIRED'], @status::text);
+
+-- name: InsertShelfLifeAlert :exec
+-- Records a shelf-life alert in the transaction that raised the status. A status is raised only once, so a conflict
+-- means the alert is already recorded.
+INSERT INTO telemetry.shelf_life_alerts (
+    id, event_id, sscc, shipment_id, status, assessed_at, shelf_life_q10, label_expiration_date,
+    estimated_expiration_date, shelf_life_loss_hours, shelf_life_loss_percent, remaining_shelf_life_hours
+)
+VALUES (
+    @id, @event_id, @sscc, @shipment_id, @status, @assessed_at, @shelf_life_q10, @label_expiration_date,
+    @estimated_expiration_date, @shelf_life_loss_hours, @shelf_life_loss_percent, @remaining_shelf_life_hours
+)
+ON CONFLICT DO NOTHING;
+
+-- name: VisibleShelfLifeAlerts :many
+-- A page of the shelf-life alerts of the shipments that a tenant takes part in, newest first. A driver sees only the
+-- shipments assigned to it. status is 'REDUCED', 'EXPIRED', or NULL for both.
+SELECT sqlc.embed(a), p.product_name, p.gtin, p.lot_number
+FROM telemetry.shelf_life_alerts a
+JOIN telemetry.shipment_projection p ON p.sscc = a.sscc
+WHERE p.participant_tenant_ids @> ARRAY[@tenant_id::uuid]
+  AND (sqlc.narg(driver_id)::uuid IS NULL OR p.assigned_driver_id = sqlc.narg(driver_id)::uuid)
+  AND (sqlc.narg(status)::text IS NULL OR a.status = sqlc.narg(status)::text)
+  AND (sqlc.narg(after)::uuid IS NULL OR a.id < sqlc.narg(after)::uuid)
+ORDER BY a.id DESC
+LIMIT @page_limit;

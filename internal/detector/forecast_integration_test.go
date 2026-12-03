@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -189,17 +190,20 @@ func TestForecast(t *testing.T) {
 
 	t.Run("a lasting breach reduces the shelf life once", func(t *testing.T) {
 		const sscc = "089300010000000100"
+		// The label runs from the day before the breach to the end of the day after it, so the goods keep more than a
+		// day of shelf life whatever the time of day the test runs at.
 		production := start.Truncate(24*time.Hour).AddDate(0, 0, -1)
-		expiration := production.AddDate(0, 0, 1)
+		expiration := production.AddDate(0, 0, 2)
 		q10 := 3.0
 		h.db.Project(t, dbtest.Shipment{SSCC: sscc, ProductionDate: &production, ExpirationDate: &expiration, ShelfLifeQ10: &q10})
 		// 40 minutes at 25 °C, a reading every 15 s: after 15 minutes the goods have lost 15 × (3^1.7 − 1) ≈ 82
-		// minutes, 2.8 % of their two days.
+		// minutes, 1.9 % of their three days.
 		h.processInBatches(t, journey(sscc, start,
 			segment{duration: 40 * time.Minute, from: 25, to: 25, step: 15 * time.Second},
 			segment{duration: time.Minute, from: 5, to: 5, step: 15 * time.Second},
 		))
 		var alerts []exposure.Alert
+		var eventIDs []uuid.UUID
 		for _, e := range h.forecasts(t, sscc) {
 			if e.EventType != exposure.TypeShelfLifeReduced {
 				continue
@@ -209,6 +213,7 @@ func TestForecast(t *testing.T) {
 				t.Fatal(err)
 			}
 			alerts = append(alerts, a)
+			eventIDs = append(eventIDs, e.EventID)
 		}
 		if len(alerts) != 1 || alerts[0].Status != exposure.Reduced || alerts[0].ShelfLifeLossPercent < 1 {
 			t.Fatalf("alerts = %+v, want one REDUCED", alerts)
@@ -221,6 +226,12 @@ func TestForecast(t *testing.T) {
 		if n := h.db.Count(t, `SELECT count(*) FROM telemetry.shipment_projection WHERE sscc = $1 AND shelf_life_status = 'REDUCED'`,
 			sscc); n != 1 {
 			t.Errorf("shelf_life_status is not REDUCED")
+		}
+		// The alert is recorded for lists, with the ID that notifications carry.
+		if n := h.db.Count(t, `SELECT count(*) FROM telemetry.shelf_life_alerts WHERE sscc = $1 AND status = 'REDUCED'
+			AND event_id = $2 AND shelf_life_loss_percent = $3 AND assessed_at = $4`,
+			sscc, eventIDs[0], alerts[0].ShelfLifeLossPercent, alerts[0].AssessedAt); n != 1 {
+			t.Errorf("%d recorded alerts match the notified one, want 1", n)
 		}
 	})
 

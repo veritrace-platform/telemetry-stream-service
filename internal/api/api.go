@@ -1,6 +1,7 @@
 // Package api serves the telemetry read API (rest-api.md §3.3): a shipment's readings at raw, 1-minute, or
 // 15-minute resolution; cold-chain incidents and excursion warnings per shipment and across the caller's shipments;
-// the forecast quality of the warnings; and a shipment's thermal exposure and shelf-life estimate. Every read is
+// the forecast quality of the warnings; a shipment's thermal exposure and shelf-life estimate; and the shelf-life
+// alerts across the caller's shipments. Every read is
 // limited to the shipments that the caller may view (access.View).
 package api
 
@@ -73,6 +74,7 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Get("/shipments/{sscc}/thermal-exposure", h.thermalExposure)
 		r.Get("/warnings", h.warnings)
 		r.Get("/warnings/performance", h.performance)
+		r.Get("/shelf-life-alerts", h.shelfLifeAlerts)
 	})
 }
 
