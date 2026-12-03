@@ -395,6 +395,42 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/telemetry/shelf-life-alerts:
+    get:
+      operationId: listShelfLifeAlerts
+      tags: [Telemetry]
+      summary: List shelf-life alerts
+      description: |
+        Newest assessment first: the `cold_chain.shelf_life_reduced` alerts notified for the shipments that the caller
+        sees as in `listIncidents`, at most one per shipment and status (`cold-chain-monitoring.md` §8.4). `event_id`
+        is the ID that the notification carried. Alerts notified before this endpoint existed are not listed; the
+        current status of a shipment is always in `getThermalExposure`.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [REDUCED, EXPIRED]
+      responses:
+        "200":
+          description: A page of shelf-life alerts.
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/TraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShelfLifeAlertPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /ws/v1/notifications:
     get:
       operationId: openNotifications
@@ -955,6 +991,81 @@ components:
       type: string
       description: "`EXPIRED` when no shelf life remains, `REDUCED` from a loss of 1 %, otherwise `INTACT`."
       enum: [INTACT, REDUCED, EXPIRED]
+    ShelfLifeAlert:
+      type: object
+      description: |
+        A notified `cold_chain.shelf_life_reduced` with its shipment's product and lot. The shelf-life fields are those
+        of the assessment that raised the status (see `ShelfLife`).
+      required:
+        - id
+        - event_id
+        - shipment_id
+        - sscc
+        - status
+        - assessed_at
+        - shelf_life_q10
+        - label_expiration_date
+        - estimated_expiration_date
+        - shelf_life_loss_hours
+        - shelf_life_loss_percent
+        - remaining_shelf_life_hours
+        - product_name
+        - gtin
+        - lot_number
+      properties:
+        id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+          description: The `id` of the notification, to merge listed alerts with those received live.
+        shipment_id:
+          type: string
+          format: uuid
+        sscc:
+          type: string
+          pattern: "^[0-9]{18}$"
+        status:
+          type: string
+          enum: [REDUCED, EXPIRED]
+        assessed_at:
+          type: string
+          format: date-time
+          description: The device time of the assessment.
+        shelf_life_q10:
+          type: number
+        label_expiration_date:
+          type: string
+          format: date
+        estimated_expiration_date:
+          type: string
+          format: date
+        shelf_life_loss_hours:
+          type: number
+        shelf_life_loss_percent:
+          type: number
+        remaining_shelf_life_hours:
+          type: number
+          description: Negative once the estimated expiry had passed.
+        product_name:
+          type: string
+        gtin:
+          type: string
+          pattern: "^[0-9]{14}$"
+        lot_number:
+          type: string
+    ShelfLifeAlertPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShelfLifeAlert"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` to read the next page; `null` on the last page.
     NotificationMessage:
       description: |
         A server message on the notification WebSocket (`messaging.md` §6.1). Its `type` decides the shape of `data`,

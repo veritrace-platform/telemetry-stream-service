@@ -35,8 +35,8 @@ type Alert struct {
 }
 
 // Reassess assesses the shelf life of a shipment as of asOf, in the transaction of tx. When the status is worse than
-// the one notified so far, it records the new status and returns cold_chain.shelf_life_reduced; otherwise it returns
-// nil. A shipment whose projection lacks the lot's dates is never assessed.
+// the one notified so far, it records the new status and the alert, and returns cold_chain.shelf_life_reduced;
+// otherwise it returns nil. A shipment whose projection lacks the lot's dates is never assessed.
 func Reassess(ctx context.Context, tx pgx.Tx, s Shipment, asOf time.Time) (*envelope.Event, error) {
 	if s.ProductionDate == nil || s.ExpirationDate == nil || s.ShelfLifeQ10 == nil {
 		return nil, nil
@@ -60,7 +60,30 @@ func Reassess(ctx context.Context, tx pgx.Tx, s Shipment, asOf time.Time) (*enve
 	if err != nil {
 		return nil, err
 	}
+	if err := record(ctx, queries.New(tx), event.EventID, s, *sl, asOf); err != nil {
+		return nil, err
+	}
 	return &event, nil
+}
+
+// record stores the alert that event notified, for lists.
+func record(ctx context.Context, q *queries.Queries, eventID uuid.UUID, s Shipment, sl ShelfLife, asOf time.Time) error {
+	a := alertOf(s, sl, asOf)
+	err := q.InsertShelfLifeAlert(ctx, queries.InsertShelfLifeAlertParams{
+		ID: AlertID(s.SSCC, sl.Status, asOf), EventID: eventID, Sscc: s.SSCC, ShipmentID: s.ShipmentID,
+		Status: string(sl.Status), AssessedAt: asOf.Truncate(time.Millisecond), ShelfLifeQ10: a.ShelfLifeQ10, LabelExpirationDate: sl.LabelExpirationDate,
+		EstimatedExpirationDate: sl.EstimatedExpirationDate, ShelfLifeLossHours: a.ShelfLifeLossHours,
+		ShelfLifeLossPercent: a.ShelfLifeLossPercent, RemainingShelfLifeHours: a.RemainingShelfLifeHours,
+	})
+	if err != nil {
+		return fmt.Errorf("record shelf-life alert of %s: %w", s.SSCC, err)
+	}
+	return nil
+}
+
+// AlertID returns the ID of a recorded alert: time-ordered by its assessment, so lists show the newest first.
+func AlertID(sscc string, status Status, assessedAt time.Time) uuid.UUID {
+	return envelope.DerivedV7(assessedAt, "shelf_life_alert|"+sscc+"|"+string(status))
 }
 
 // AlertEvent returns cold_chain.shelf_life_reduced for a shipment's shelf-life estimate, assessed at asOf. Its ID is
@@ -69,17 +92,22 @@ func Reassess(ctx context.Context, tx pgx.Tx, s Shipment, asOf time.Time) (*enve
 func AlertEvent(s Shipment, sl ShelfLife, asOf time.Time) (envelope.Event, error) {
 	id := envelope.DerivedV8(TypeShelfLifeReduced + "|" + s.SSCC + "|" + string(sl.Status))
 	event, err := envelope.New(id, TypeShelfLifeReduced, asOf,
-		envelope.Subject{ShipmentID: s.ShipmentID, SSCC: s.SSCC, Status: s.Status}, Alert{
-			ShipmentID: s.ShipmentID, SSCC: s.SSCC, Status: sl.Status, AssessedAt: asOf.UTC().Format(envelope.TimeLayout),
-			ShelfLifeQ10: sl.Q10, LabelExpirationDate: sl.LabelExpirationDate.Format(time.DateOnly),
-			EstimatedExpirationDate: sl.EstimatedExpirationDate.Format(time.DateOnly),
-			ShelfLifeLossHours:      Round2(sl.ExtraAging.Hours()), ShelfLifeLossPercent: Round2(sl.LossPercent),
-			RemainingShelfLifeHours: Round2(sl.Remaining.Hours()),
-		})
+		envelope.Subject{ShipmentID: s.ShipmentID, SSCC: s.SSCC, Status: s.Status}, alertOf(s, sl, asOf))
 	if err != nil {
 		return envelope.Event{}, fmt.Errorf("shelf-life alert of %s: %w", s.SSCC, err)
 	}
 	return event, nil
+}
+
+// alertOf returns the data of cold_chain.shelf_life_reduced.
+func alertOf(s Shipment, sl ShelfLife, asOf time.Time) Alert {
+	return Alert{
+		ShipmentID: s.ShipmentID, SSCC: s.SSCC, Status: sl.Status, AssessedAt: asOf.UTC().Format(envelope.TimeLayout),
+		ShelfLifeQ10: sl.Q10, LabelExpirationDate: sl.LabelExpirationDate.Format(time.DateOnly),
+		EstimatedExpirationDate: sl.EstimatedExpirationDate.Format(time.DateOnly),
+		ShelfLifeLossHours:      Round2(sl.ExtraAging.Hours()), ShelfLifeLossPercent: Round2(sl.LossPercent),
+		RemainingShelfLifeHours: Round2(sl.Remaining.Hours()),
+	}
 }
 
 // Round2 rounds to two decimals, the precision of hours, percentages, and temperatures in the contracts.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -202,6 +203,7 @@ func TestForecast(t *testing.T) {
 			segment{duration: time.Minute, from: 5, to: 5, step: 15 * time.Second},
 		))
 		var alerts []exposure.Alert
+		var eventIDs []uuid.UUID
 		for _, e := range h.forecasts(t, sscc) {
 			if e.EventType != exposure.TypeShelfLifeReduced {
 				continue
@@ -211,6 +213,7 @@ func TestForecast(t *testing.T) {
 				t.Fatal(err)
 			}
 			alerts = append(alerts, a)
+			eventIDs = append(eventIDs, e.EventID)
 		}
 		if len(alerts) != 1 || alerts[0].Status != exposure.Reduced || alerts[0].ShelfLifeLossPercent < 1 {
 			t.Fatalf("alerts = %+v, want one REDUCED", alerts)
@@ -223,6 +226,12 @@ func TestForecast(t *testing.T) {
 		if n := h.db.Count(t, `SELECT count(*) FROM telemetry.shipment_projection WHERE sscc = $1 AND shelf_life_status = 'REDUCED'`,
 			sscc); n != 1 {
 			t.Errorf("shelf_life_status is not REDUCED")
+		}
+		// The alert is recorded for lists, with the ID that notifications carry.
+		if n := h.db.Count(t, `SELECT count(*) FROM telemetry.shelf_life_alerts WHERE sscc = $1 AND status = 'REDUCED'
+			AND event_id = $2 AND shelf_life_loss_percent = $3 AND assessed_at = $4`,
+			sscc, eventIDs[0], alerts[0].ShelfLifeLossPercent, alerts[0].AssessedAt); n != 1 {
+			t.Errorf("%d recorded alerts match the notified one, want 1", n)
 		}
 	})
 

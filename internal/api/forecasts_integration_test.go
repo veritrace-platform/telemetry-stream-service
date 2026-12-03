@@ -13,6 +13,7 @@ import (
 	"github.com/veritrace-platform/telemetry-stream-service/internal/api"
 	"github.com/veritrace-platform/telemetry-stream-service/internal/auth"
 	"github.com/veritrace-platform/telemetry-stream-service/internal/dbtest"
+	"github.com/veritrace-platform/telemetry-stream-service/internal/exposure"
 	"github.com/veritrace-platform/telemetry-stream-service/internal/forecast"
 	"github.com/veritrace-platform/telemetry-stream-service/internal/incident"
 	"github.com/veritrace-platform/telemetry-stream-service/internal/warning"
@@ -180,6 +181,109 @@ func TestWarnings(t *testing.T) {
 		} {
 			if status, code := f.get(t, admin, "/telemetry/warnings/performance", tc.query, nil); status != tc.status || code != tc.code {
 				t.Errorf("%s: %d %s, want %d %s", name, status, code, tc.status, tc.code)
+			}
+		}
+	})
+}
+
+// shelfLifeAlert records an alert of s assessed at assessedAt, as the detector does when it raises the status.
+func (f *fixture) shelfLifeAlert(t *testing.T, s dbtest.Shipment, status exposure.Status, assessedAt time.Time) uuid.UUID {
+	t.Helper()
+	id := exposure.AlertID(s.SSCC, status, assessedAt)
+	_, err := f.db.Owner.Exec(t.Context(), `INSERT INTO telemetry.shelf_life_alerts (id, event_id, sscc, shipment_id,
+		status, assessed_at, shelf_life_q10, label_expiration_date, estimated_expiration_date, shelf_life_loss_hours,
+		shelf_life_loss_percent, remaining_shelf_life_hours)
+		VALUES ($1, $2, $3, $4, $5, $6, 3, '2026-12-10', '2026-12-09', 12.09, 7.2, -3.5)`,
+		id, uuid.New(), s.SSCC, s.ShipmentID, string(status), assessedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestShelfLifeAlerts(t *testing.T) {
+	f := newFixture(t)
+	owner, carrier, driver := uuid.New(), uuid.New(), uuid.New()
+	first := f.db.Project(t, dbtest.Shipment{SSCC: "089300010000000018", OwnerTenantID: owner, Participants: []uuid.UUID{carrier}, AssignedDriverID: &driver})
+	second := f.db.Project(t, dbtest.Shipment{SSCC: "089300010000000025", OwnerTenantID: owner})
+	other := f.db.Project(t, dbtest.Shipment{SSCC: "089300010000000032"})
+	a1 := f.shelfLifeAlert(t, first, exposure.Reduced, f.now.Add(-3*time.Hour))
+	a2 := f.shelfLifeAlert(t, second, exposure.Reduced, f.now.Add(-2*time.Hour))
+	a3 := f.shelfLifeAlert(t, first, exposure.Expired, f.now.Add(-time.Hour))
+	a4 := f.shelfLifeAlert(t, other, exposure.Reduced, f.now.Add(-30*time.Minute))
+
+	type page struct {
+		Items      []api.ShelfLifeAlert
+		NextCursor *string `json:"next_cursor"`
+	}
+	ids := func(p page) []uuid.UUID {
+		var out []uuid.UUID
+		for _, a := range p.Items {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	admin := principal(owner, auth.RoleAdmin)
+
+	t.Run("across the caller's shipments, newest first, filtered by status", func(t *testing.T) {
+		var got page
+		if status, code := f.get(t, admin, "/telemetry/shelf-life-alerts", nil, &got); status != http.StatusOK {
+			t.Fatalf("status = %d %s", status, code)
+		}
+		if want := []uuid.UUID{a3, a2, a1}; fmtIDs(ids(got)) != fmtIDs(want) {
+			t.Fatalf("alerts = %v, want %v", ids(got), want)
+		}
+		expired := got.Items[0]
+		if expired.Status != "EXPIRED" || expired.SSCC != first.SSCC || expired.ShipmentID != first.ShipmentID ||
+			!expired.AssessedAt.Equal(f.now.Add(-time.Hour)) || expired.ShelfLifeQ10 != 3 ||
+			expired.LabelExpirationDate != "2026-12-10" || expired.EstimatedExpirationDate != "2026-12-09" ||
+			expired.ShelfLifeLossHours != 12.09 || expired.ShelfLifeLossPercent != 7.2 || expired.RemainingShelfLifeHours != -3.5 ||
+			expired.EventID == uuid.Nil || expired.ProductName != "Fresh milk 1 L" || expired.GTIN == "" || expired.LotNumber == "" {
+			t.Errorf("expired alert = %+v", expired)
+		}
+
+		var reduced, rest page
+		f.get(t, admin, "/telemetry/shelf-life-alerts", url.Values{"status": {"REDUCED"}, "limit": {"1"}}, &reduced)
+		if fmtIDs(ids(reduced)) != fmtIDs([]uuid.UUID{a2}) || reduced.NextCursor == nil {
+			t.Fatalf("reduced = %v (next %v)", ids(reduced), reduced.NextCursor)
+		}
+		f.get(t, admin, "/telemetry/shelf-life-alerts", url.Values{"status": {"REDUCED"}, "cursor": {*reduced.NextCursor}}, &rest)
+		if fmtIDs(ids(rest)) != fmtIDs([]uuid.UUID{a1}) || rest.NextCursor != nil {
+			t.Errorf("next page = %v (next %v)", ids(rest), rest.NextCursor)
+		}
+		if status, code := f.get(t, admin, "/telemetry/shelf-life-alerts", url.Values{"status": {"INTACT"}}, nil); status != http.StatusBadRequest ||
+			code != "VALIDATION_FAILED/status:INVALID_VALUE" {
+			t.Errorf("status=INTACT: %d %s", status, code)
+		}
+	})
+
+	t.Run("for other participants and drivers", func(t *testing.T) {
+		var got page
+		f.get(t, principal(carrier, auth.RoleWarehouseManager), "/telemetry/shelf-life-alerts", nil, &got)
+		if fmtIDs(ids(got)) != fmtIDs([]uuid.UUID{a3, a1}) {
+			t.Errorf("carrier alerts = %v", ids(got))
+		}
+		f.get(t, &auth.Principal{UserID: driver, TenantID: carrier, Role: auth.RoleDriver}, "/telemetry/shelf-life-alerts", nil, &got)
+		if fmtIDs(ids(got)) != fmtIDs([]uuid.UUID{a3, a1}) {
+			t.Errorf("driver alerts = %v", ids(got))
+		}
+		f.get(t, &auth.Principal{UserID: uuid.New(), TenantID: carrier, Role: auth.RoleDriver}, "/telemetry/shelf-life-alerts", nil, &got)
+		if len(got.Items) != 0 {
+			t.Errorf("another driver's alerts = %v", ids(got))
+		}
+		f.get(t, principal(other.OwnerTenantID, auth.RoleAdmin), "/telemetry/shelf-life-alerts", nil, &got)
+		if fmtIDs(ids(got)) != fmtIDs([]uuid.UUID{a4}) {
+			t.Errorf("other tenant's alerts = %v", ids(got))
+		}
+	})
+
+	t.Run("the runtime role cannot change a recorded alert", func(t *testing.T) {
+		for _, stmt := range []string{
+			`UPDATE telemetry.shelf_life_alerts SET status = 'EXPIRED'`,
+			`DELETE FROM telemetry.shelf_life_alerts`,
+		} {
+			if _, err := f.db.App.Exec(t.Context(), stmt); err == nil {
+				t.Errorf("%s succeeded", stmt)
 			}
 		}
 	})
