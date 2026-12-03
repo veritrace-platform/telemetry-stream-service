@@ -3,3 +3,25 @@
 //   sqlc v1.31.1
 
 package queries
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type TelemetryShelfLifeAlert struct {
+	ID                      uuid.UUID
+	EventID                 uuid.UUID
+	Sscc                    string
+	ShipmentID              uuid.UUID
+	Status                  string
+	AssessedAt              time.Time
+	ShelfLifeQ10            float64
+	LabelExpirationDate     time.Time
+	EstimatedExpirationDate time.Time
+	ShelfLifeLossHours      float64
+	ShelfLifeLossPercent    float64
+	RemainingShelfLifeHours float64
+	CreatedAt               time.Time
+}

@@ -111,6 +111,61 @@ func (h *Handler) warnings(w http.ResponseWriter, r *http.Request) {
 	warningCollection(w, r, listed, pg.Limit-1)
 }
 
+// ShelfLifeAlert is a shelf-life alert that was notified, with its shipment's product and lot
+// (cold-chain-monitoring.md §8.4).
+type ShelfLifeAlert struct {
+	ID                      uuid.UUID `json:"id"`
+	EventID                 uuid.UUID `json:"event_id"`
+	ShipmentID              uuid.UUID `json:"shipment_id"`
+	SSCC                    string    `json:"sscc"`
+	Status                  string    `json:"status"`
+	AssessedAt              time.Time `json:"assessed_at"`
+	ShelfLifeQ10            float64   `json:"shelf_life_q10"`
+	LabelExpirationDate     string    `json:"label_expiration_date"`
+	EstimatedExpirationDate string    `json:"estimated_expiration_date"`
+	ShelfLifeLossHours      float64   `json:"shelf_life_loss_hours"`
+	ShelfLifeLossPercent    float64   `json:"shelf_life_loss_percent"`
+	RemainingShelfLifeHours float64   `json:"remaining_shelf_life_hours"`
+	ProductName             string    `json:"product_name"`
+	GTIN                    string    `json:"gtin"`
+	LotNumber               string    `json:"lot_number"`
+}
+
+func (h *Handler) shelfLifeAlerts(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	q := rest.NewQuery(r)
+	status := q.Enum("status", "", string(exposure.Reduced), string(exposure.Expired))
+	pg, ok := page(w, r, q)
+	if !ok {
+		return
+	}
+	scope := exposure.Scope{TenantID: p.TenantID, DriverID: access.AssignedTo(p)}
+	listed, err := exposure.VisibleAlerts(r.Context(), h.pool, scope, exposure.Status(status),
+		exposure.Page{After: pg.After, Limit: pg.Limit})
+	if err != nil {
+		rest.InternalError(w, r, h.logger, err)
+		return
+	}
+	items := make([]ShelfLifeAlert, len(listed))
+	for i, l := range listed {
+		items[i] = ShelfLifeAlert{
+			ID: l.ID, EventID: l.EventID, ShipmentID: l.ShipmentID, SSCC: l.SSCC, Status: string(l.Status),
+			AssessedAt: l.AssessedAt, ShelfLifeQ10: l.ShelfLifeQ10,
+			LabelExpirationDate:     l.LabelExpirationDate.Format(time.DateOnly),
+			EstimatedExpirationDate: l.EstimatedExpirationDate.Format(time.DateOnly),
+			ShelfLifeLossHours:      l.ShelfLifeLossHours, ShelfLifeLossPercent: l.ShelfLifeLossPercent,
+			RemainingShelfLifeHours: l.RemainingShelfLifeHours, ProductName: l.ProductName, GTIN: l.GTIN,
+			LotNumber: l.LotNumber,
+		}
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, httpx.NewCollection(items, pg.Limit-1, func(a ShelfLifeAlert) string {
+		return httpx.UUIDCursor(a.ID)
+	}))
+}
+
 // Performance is the body of the forecast quality endpoint (cold-chain-monitoring.md §7.3).
 type Performance struct {
 	From time.Time `json:"from"`
