@@ -189,12 +189,14 @@ func TestForecast(t *testing.T) {
 
 	t.Run("a lasting breach reduces the shelf life once", func(t *testing.T) {
 		const sscc = "089300010000000100"
+		// The label runs from the day before the breach to the end of the day after it, so the goods keep more than a
+		// day of shelf life whatever the time of day the test runs at.
 		production := start.Truncate(24*time.Hour).AddDate(0, 0, -1)
-		expiration := production.AddDate(0, 0, 1)
+		expiration := production.AddDate(0, 0, 2)
 		q10 := 3.0
 		h.db.Project(t, dbtest.Shipment{SSCC: sscc, ProductionDate: &production, ExpirationDate: &expiration, ShelfLifeQ10: &q10})
 		// 40 minutes at 25 °C, a reading every 15 s: after 15 minutes the goods have lost 15 × (3^1.7 − 1) ≈ 82
-		// minutes, 2.8 % of their two days.
+		// minutes, 1.9 % of their three days.
 		h.processInBatches(t, journey(sscc, start,
 			segment{duration: 40 * time.Minute, from: 25, to: 25, step: 15 * time.Second},
 			segment{duration: time.Minute, from: 5, to: 5, step: 15 * time.Second},
