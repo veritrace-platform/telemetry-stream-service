@@ -27,4 +27,5 @@ type TelemetryExcursionWarning struct {
 	LeadTimeSeconds       *int32
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
+	DoorOpen              bool
 }

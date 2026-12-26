@@ -208,6 +208,7 @@ type LiveReading struct {
 	RecordedAt         string   `json:"recorded_at"`
 	TemperatureCelsius float64  `json:"temperature_celsius"`
 	HumidityPercent    *float64 `json:"humidity_percent"`
+	DoorOpen           *bool    `json:"door_open"`
 	Latitude           float64  `json:"latitude"`
 	Longitude          float64  `json:"longitude"`
 }
@@ -219,8 +220,8 @@ func (f *Fanout) reading(value []byte) error {
 	}
 	f.hub.Publish(r.SSCC, LiveReading{
 		DeviceID: r.DeviceID, SSCC: r.SSCC, RecordedAt: r.RecordedAt.UTC().Format(reading.TimeLayout),
-		TemperatureCelsius: r.TemperatureCelsius, HumidityPercent: r.HumidityPercent, Latitude: r.Latitude,
-		Longitude: r.Longitude,
+		TemperatureCelsius: r.TemperatureCelsius, HumidityPercent: r.HumidityPercent, DoorOpen: r.DoorOpen,
+		Latitude: r.Latitude, Longitude: r.Longitude,
 	})
 	return nil
 }

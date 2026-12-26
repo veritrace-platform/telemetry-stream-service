@@ -30,6 +30,7 @@ func (s *Store) Insert(ctx context.Context, w Warning) (bool, error) {
 		ID: w.ID, Sscc: w.SSCC, ShipmentID: w.ShipmentID, DeviceID: w.DeviceID, IssuedAt: w.IssuedAt,
 		Bound: string(w.Bound), BoundCelsius: w.BoundCelsius, TemperatureCelsius: w.TemperatureCelsius,
 		SlopeCelsiusPerMinute: w.SlopeCelsiusPerMinute, PredictedExcursionAt: w.PredictedExcursionAt,
+		DoorOpen: w.DoorOpen,
 	})
 	if err != nil {
 		return false, fmt.Errorf("insert warning: %w", err)
@@ -79,7 +80,7 @@ func fromRow(r queries.TelemetryExcursionWarning) Warning {
 		ID: r.ID, ShipmentID: r.ShipmentID, SSCC: r.Sscc, DeviceID: r.DeviceID, IssuedAt: r.IssuedAt,
 		Bound: forecast.Bound(r.Bound), BoundCelsius: r.BoundCelsius, TemperatureCelsius: r.TemperatureCelsius,
 		SlopeCelsiusPerMinute: r.SlopeCelsiusPerMinute, PredictedExcursionAt: r.PredictedExcursionAt,
-		ClosedAt: r.ClosedAt, IncidentID: r.IncidentID,
+		DoorOpen: r.DoorOpen, ClosedAt: r.ClosedAt, IncidentID: r.IncidentID,
 	}
 	if r.Outcome != nil {
 		o := Outcome(*r.Outcome)

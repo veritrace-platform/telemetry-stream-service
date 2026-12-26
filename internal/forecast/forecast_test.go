@@ -36,6 +36,16 @@ func TestFitRecoversALine(t *testing.T) {
 		t.Error("a rising trend reaches the minimum")
 	}
 
+	if recent, ok := forecast.FitRecent(points); !ok || recent.Readings != 13 || recent.Span != time.Minute ||
+		math.Abs(recent.Slope-0.5) > 1e-9 {
+		t.Errorf("FitRecent() = %+v, %v; want the last minute", recent, ok)
+	}
+	if _, ok := forecast.FitRecent(points[:5]); ok {
+		t.Error("FitRecent() of 5 points succeeded")
+	}
+	if _, ok := forecast.FitRecent(nil); ok {
+		t.Error("FitRecent() of no points succeeded")
+	}
 	if _, ok := forecast.Fit(points[:11]); ok {
 		t.Error("Fit() of 11 points succeeded")
 	}
@@ -172,6 +182,61 @@ func TestDoorOpeningIsWarnedAndCleared(t *testing.T) {
 	if cleared := got[1].at.Sub(peak); cleared > 2*time.Minute {
 		t.Errorf("cleared %s after the peak", cleared)
 	}
+}
+
+// TestAnOpenDoorWarnsOnlyAMinuteAhead follows a load that warms 0.9 °C per minute behind an open door.
+func TestAnOpenDoorWarnsOnlyAMinuteAhead(t *testing.T) {
+	holding := phase{duration: 10 * time.Minute, start: 4.5, end: 4.5}
+	withDoor := func(readings []forecast.Reading, open time.Duration) []forecast.Reading {
+		for i := range readings {
+			since := readings[i].At.Sub(t0.Add(holding.duration))
+			readings[i].DoorOpen = since >= 0 && since < open
+		}
+		return readings
+	}
+
+	t.Run("closed in time", func(t *testing.T) {
+		readings := trace(7, 0.05, holding, phase{duration: 150 * time.Second, start: 4.5, end: 6.75}, phase{duration: 3 * time.Minute, start: 6.75, end: 4.5}, holding)
+		if got := run(forecast.New(chilled), readings); len(got) != 2 {
+			t.Errorf("decisions without a door sensor = %+v, want a warning that is cleared", got)
+		}
+		if got := run(forecast.New(chilled), withDoor(readings, 150*time.Second)); len(got) != 0 {
+			t.Errorf("decisions = %+v, want none", got)
+		}
+	})
+
+	t.Run("left open", func(t *testing.T) {
+		readings := withDoor(trace(7, 0.05, holding, phase{duration: 5 * time.Minute, start: 4.5, end: 9}), 5*time.Minute)
+		got := run(forecast.New(chilled), readings)
+		if len(got) != 1 || got[0].decision != forecast.Issue || !got[0].warning.DoorOpen {
+			t.Fatalf("decisions = %+v, want one warning with the door open", got)
+		}
+		w := got[0].warning
+		lead := firstAbove(readings, 8).Sub(w.IssuedAt)
+		if ahead := w.PredictedExcursionAt.Sub(w.IssuedAt); ahead > forecast.DoorHorizon || lead < 30*time.Second || lead > 90*time.Second {
+			t.Errorf("warned %s ahead, predicted %s ahead", lead, ahead)
+		}
+	})
+
+	t.Run("a failure after the door was closed", func(t *testing.T) {
+		// The door is closed after a minute, but the load keeps warming at 0.4 °C per minute.
+		readings := withDoor(trace(7, 0.05, holding, phase{duration: time.Minute, start: 4.5, end: 4.9}, phase{duration: 9 * time.Minute, start: 4.9, end: 8.5}), time.Minute)
+		got := run(forecast.New(chilled), readings)
+		if len(got) != 1 || got[0].warning.DoorOpen {
+			t.Fatalf("decisions = %+v, want one warning that no door explains", got)
+		}
+		if closed := t0.Add(holding.duration + time.Minute); got[0].warning.IssuedAt.Sub(closed) > forecast.Window+15*time.Second {
+			t.Errorf("warned %s after the door was closed, want once the window no longer holds the open door",
+				got[0].warning.IssuedAt.Sub(closed))
+		}
+	})
+
+	t.Run("overcooling is not explained", func(t *testing.T) {
+		readings := withDoor(trace(7, 0.05, holding, phase{duration: 5 * time.Minute, start: 4.5, end: 1.5}), 5*time.Minute)
+		if got := run(forecast.New(chilled), readings); len(got) != 1 || got[0].warning.Bound != forecast.Min || got[0].warning.DoorOpen {
+			t.Errorf("decisions = %+v, want an ordinary warning about the minimum", got)
+		}
+	})
 }
 
 func TestRecoveryDoesNotWarnAboutTheOtherBound(t *testing.T) {

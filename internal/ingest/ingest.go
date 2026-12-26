@@ -1,9 +1,10 @@
-// Package ingest runs the ingest role of ADR-0012: it receives device readings over MQTT through a shared
-// subscription (messaging.md §1), validates them (cold-chain-monitoring.md §2), and produces the accepted ones to
-// Kafka topic iot.telemetry.raw, keyed by SSCC.
+// Package ingest runs the ingest role of ADR-0012: it receives device readings over MQTT through a durable
+// subscription (messaging.md §1; ADR-0026), validates them (cold-chain-monitoring.md §2), and produces the accepted
+// ones to Kafka topic iot.telemetry.raw, keyed by SSCC.
 //
 // A message is acknowledged to the broker only after Kafka has acknowledged its reading, so a reading is never
-// lost between the two: the broker keeps the session across restarts and redelivers what was not acknowledged.
+// lost between the two: the broker keeps the session across restarts of either side and redelivers what was not
+// acknowledged.
 package ingest
 
 import (
@@ -28,12 +29,16 @@ import (
 	"github.com/veritrace-platform/telemetry-stream-service/internal/stream"
 )
 
-// ShareGroup is the shared subscription group of the ingestion instances. The broker delivers each message to one
-// member of the group.
-const ShareGroup = "telemetry-ingest"
-
-// Subscription is the shared subscription to every device's telemetry topic.
-const Subscription = "$share/" + ShareGroup + "/" + reading.DeviceTopicFilter
+// Subscriptions to every device's telemetry topic (ADR-0026).
+const (
+	// DurableSubscription delivers every message to each ingestion session. The broker stores it with the session, so
+	// it queues the readings that arrive after a broker restart until the service is back.
+	DurableSubscription = reading.DeviceTopicFilter
+	// SharedSubscription delivers each message to one member of the group, which spreads the load over several
+	// instances. Mosquitto does not store shared subscriptions, so after a broker restart it drops the readings that
+	// arrive before the first instance has subscribed again.
+	SharedSubscription = "$share/telemetry-ingest/" + reading.DeviceTopicFilter
+)
 
 // MQTT session settings.
 const (
@@ -47,6 +52,11 @@ const (
 	ackInterval = 50 * time.Millisecond
 	// disconnectTimeout bounds the MQTT disconnect at shutdown.
 	disconnectTimeout = 5 * time.Second
+	// Delays between connection attempts: random between minReconnectDelay and a limit that starts at
+	// firstReconnectDelay and doubles up to maxReconnectDelay.
+	minReconnectDelay   = 100 * time.Millisecond
+	firstReconnectDelay = 500 * time.Millisecond
+	maxReconnectDelay   = 5 * time.Second
 )
 
 // rejectedPublish labels readings that were valid but could not be produced to Kafka.
@@ -61,6 +71,8 @@ type Config struct {
 	// ClientID identifies the session at the broker. It must be stable across restarts and unique per instance;
 	// empty means telemetry-ingest-<hostname>.
 	ClientID string `env:"MQTT_CLIENT_ID"`
+	// Shared joins the shared subscription instead of the durable one, for several ingestion instances.
+	Shared bool `env:"MQTT_SHARED_SUBSCRIPTION" envDefault:"false"`
 }
 
 // Validate reports the settings that are missing or invalid.
@@ -76,6 +88,15 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("MQTT_PASSWORD is required"))
 	}
 	return errors.Join(errs...)
+}
+
+// subscriptions returns the subscription of the configured kind, and the other kind, which a session may still hold
+// from before the configuration changed.
+func (c Config) subscriptions() (wanted, other string) {
+	if c.Shared {
+		return SharedSubscription, DurableSubscription
+	}
+	return DurableSubscription, SharedSubscription
 }
 
 func (c Config) clientID() string {
@@ -145,8 +166,10 @@ func (b *Bridge) Run(ctx context.Context) error {
 		KeepAlive:                     keepAliveSeconds,
 		CleanStartOnInitialConnection: false,
 		SessionExpiryInterval:         sessionExpirySeconds,
-		ConnectUsername:               b.cfg.Username,
-		ConnectPassword:               []byte(b.cfg.Password),
+		ReconnectBackoff: autopaho.NewExponentialBackoff(minReconnectDelay, maxReconnectDelay, firstReconnectDelay,
+			2),
+		ConnectUsername: b.cfg.Username,
+		ConnectPassword: []byte(b.cfg.Password),
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			go b.subscribe(connCtx, cm)
 		},
@@ -191,20 +214,24 @@ func (b *Bridge) Run(ctx context.Context) error {
 }
 
 // subscribe subscribes to every device topic. A resumed session already holds the subscription, and subscribing
-// again changes nothing.
+// again changes nothing. It then drops the subscription of the other kind, so that no reading is delivered twice.
 func (b *Bridge) subscribe(ctx context.Context, cm *autopaho.ConnectionManager) {
+	topic, other := b.cfg.subscriptions()
 	suback, err := cm.Subscribe(ctx, &paho.Subscribe{
-		Subscriptions: []paho.SubscribeOptions{{Topic: Subscription, QoS: 1}},
+		Subscriptions: []paho.SubscribeOptions{{Topic: topic, QoS: 1}},
 	})
 	if err == nil && len(suback.Reasons) == 1 && suback.Reasons[0] >= 0x80 {
 		err = fmt.Errorf("broker refused the subscription with reason code %#x", suback.Reasons[0])
 	}
 	if err != nil {
-		b.logger.ErrorContext(ctx, "MQTT subscribe failed", slog.String("topic", Subscription), slog.Any("error", err))
+		b.logger.ErrorContext(ctx, "MQTT subscribe failed", slog.String("topic", topic), slog.Any("error", err))
 		return
 	}
 	b.subscribed.Store(true)
-	b.logger.InfoContext(ctx, "subscribed to device telemetry", slog.String("topic", Subscription))
+	b.logger.InfoContext(ctx, "subscribed to device telemetry", slog.String("topic", topic))
+	if _, err := cm.Unsubscribe(ctx, &paho.Unsubscribe{Topics: []string{other}}); err != nil {
+		b.logger.WarnContext(ctx, "MQTT unsubscribe failed", slog.String("topic", other), slog.Any("error", err))
+	}
 }
 
 // receive validates a message and produces its reading. It runs on the MQTT client's goroutine, one message at a

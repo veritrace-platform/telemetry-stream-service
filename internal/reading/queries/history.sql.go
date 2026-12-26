@@ -77,7 +77,7 @@ func (q *Queries) LatestReadingBefore(ctx context.Context, arg LatestReadingBefo
 }
 
 const readingsBetween = `-- name: ReadingsBetween :many
-SELECT recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at
+SELECT recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at, door_open
 FROM telemetry.sensor_readings
 WHERE sscc = $1
   AND recorded_at >= $2
@@ -110,6 +110,7 @@ func (q *Queries) ReadingsBetween(ctx context.Context, arg ReadingsBetweenParams
 			&i.Latitude,
 			&i.Longitude,
 			&i.ReceivedAt,
+			&i.DoorOpen,
 		); err != nil {
 			return nil, err
 		}

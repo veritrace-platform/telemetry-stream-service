@@ -33,6 +33,7 @@ type Warning struct {
 	TemperatureCelsius    float64    `json:"temperature_celsius"`
 	SlopeCelsiusPerMinute float64    `json:"slope_celsius_per_minute"`
 	PredictedExcursionAt  time.Time  `json:"predicted_excursion_at"`
+	DoorOpen              bool       `json:"door_open"`
 	ClosedAt              *time.Time `json:"closed_at"`
 	Outcome               *string    `json:"outcome"`
 	IncidentID            *uuid.UUID `json:"incident_id"`
@@ -47,6 +48,7 @@ func warningOf(l warning.Listed) Warning {
 		ID: l.ID, ShipmentID: l.ShipmentID, SSCC: l.SSCC, DeviceID: l.DeviceID, IssuedAt: l.IssuedAt,
 		Bound: string(l.Bound), BoundCelsius: l.BoundCelsius, TemperatureCelsius: l.TemperatureCelsius,
 		SlopeCelsiusPerMinute: l.SlopeCelsiusPerMinute, PredictedExcursionAt: l.PredictedExcursionAt,
+		DoorOpen: l.DoorOpen,
 		ClosedAt: l.ClosedAt, IncidentID: l.IncidentID, LeadTimeSeconds: l.LeadTimeSeconds, ProductName: l.ProductName,
 		GTIN: l.GTIN, LotNumber: l.LotNumber,
 	}

@@ -47,6 +47,8 @@ type Warning struct {
 	TemperatureCelsius    float64
 	SlopeCelsiusPerMinute float64
 	PredictedExcursionAt  time.Time
+	// DoorOpen reports that a door open shortly before the warning explains the rise.
+	DoorOpen bool
 	// ClosedAt and Outcome are nil while the warning is open.
 	ClosedAt *time.Time
 	Outcome  *Outcome
@@ -67,6 +69,7 @@ func FromForecast(w forecast.Warning, sscc string, shipmentID uuid.UUID) Warning
 		ID: NewID(sscc, w.IssuedAt), ShipmentID: shipmentID, SSCC: sscc, DeviceID: w.DeviceID, IssuedAt: w.IssuedAt,
 		Bound: w.Bound, BoundCelsius: w.BoundCelsius, TemperatureCelsius: w.TemperatureCelsius,
 		SlopeCelsiusPerMinute: w.SlopeCelsiusPerMinute, PredictedExcursionAt: w.PredictedExcursionAt,
+		DoorOpen: w.DoorOpen,
 	}
 }
 
@@ -76,6 +79,7 @@ func (w Warning) Forecast() forecast.Warning {
 		IssuedAt: w.IssuedAt, DeviceID: w.DeviceID, TemperatureCelsius: w.TemperatureCelsius, Bound: w.Bound,
 		BoundCelsius: w.BoundCelsius, SlopeCelsiusPerMinute: w.SlopeCelsiusPerMinute,
 		PredictedExcursionAt: w.PredictedExcursionAt,
+		DoorOpen:             w.DoorOpen,
 	}
 }
 
@@ -91,6 +95,7 @@ type Issue struct {
 	TemperatureCelsius    float64        `json:"temperature_celsius"`
 	SlopeCelsiusPerMinute float64        `json:"slope_celsius_per_minute"`
 	PredictedExcursionAt  string         `json:"predicted_excursion_at"`
+	DoorOpen              bool           `json:"door_open"`
 }
 
 // Closure is the data of cold_chain.warning_closed (messaging.md §7).
@@ -111,7 +116,7 @@ func IssuedEvent(w Warning, status string) (envelope.Event, error) {
 			WarningID: w.ID, ShipmentID: w.ShipmentID, SSCC: w.SSCC, DeviceID: w.DeviceID,
 			IssuedAt: w.IssuedAt.UTC().Format(envelope.TimeLayout), Bound: w.Bound, BoundCelsius: w.BoundCelsius,
 			TemperatureCelsius: w.TemperatureCelsius, SlopeCelsiusPerMinute: w.SlopeCelsiusPerMinute,
-			PredictedExcursionAt: w.PredictedExcursionAt.UTC().Format(envelope.TimeLayout),
+			PredictedExcursionAt: w.PredictedExcursionAt.UTC().Format(envelope.TimeLayout), DoorOpen: w.DoorOpen,
 		})
 }
 
