@@ -47,7 +47,13 @@ type harness struct {
 	producer *flakyProducer
 	detector *detector.Detector
 	store    *reading.Store
-	consumed int
+	consumed map[recordPosition]bool
+}
+
+// recordPosition identifies a record of a topic.
+type recordPosition struct {
+	partition int32
+	offset    int64
 }
 
 func newHarness(t *testing.T) *harness {
@@ -63,6 +69,7 @@ func newHarness(t *testing.T) *harness {
 	return &harness{
 		db: db, brokers: brokers, producer: producer, store: reading.NewStore(db.App),
 		detector: detector.New(db.App, producer, slog.New(slog.DiscardHandler), prometheus.NewRegistry(), time.Now),
+		consumed: make(map[recordPosition]bool),
 	}
 }
 
@@ -79,12 +86,16 @@ func (h *harness) process(t *testing.T, readings ...reading.Reading) error {
 	return h.detector.Evaluate(t.Context(), inputs)
 }
 
-// event returns the next incident event produced.
+// event returns the next incident event produced. Kafka orders records only within a partition, so the new record is
+// the one not returned before, not the last one read.
 func (h *harness) event(t *testing.T) incident.Event {
 	t.Helper()
-	records := kafkatest.Consume(t, h.brokers, incident.Topic, h.consumed+1)
-	var events []incident.Event
-	for _, r := range records[h.consumed:] {
+	for _, r := range kafkatest.Consume(t, h.brokers, incident.Topic, len(h.consumed)+1) {
+		position := recordPosition{r.Partition, r.Offset}
+		if h.consumed[position] {
+			continue
+		}
+		h.consumed[position] = true
 		e, err := incident.DecodeEvent(r.Value)
 		if err != nil {
 			t.Fatalf("decode event: %v", err)
@@ -92,10 +103,10 @@ func (h *harness) event(t *testing.T) incident.Event {
 		if stream.Header(r, stream.HeaderEventType) != e.EventType || string(r.Key) != e.Subject.SSCC {
 			t.Errorf("record headers or key do not match %s", e.EventType)
 		}
-		events = append(events, e)
+		return e
 	}
-	h.consumed++
-	return events[0]
+	t.Fatal("the topic holds no new event")
+	return incident.Event{}
 }
 
 // noMoreEvents fails if the topic holds more than the events consumed so far.
@@ -112,8 +123,8 @@ func (h *harness) noMoreEvents(t *testing.T) {
 	}
 	total := 0
 	ends.Each(func(o kadm.ListedOffset) { total += int(o.Offset) })
-	if total != h.consumed {
-		t.Errorf("the topic holds %d events, want %d", total, h.consumed)
+	if total != len(h.consumed) {
+		t.Errorf("the topic holds %d events, want %d", total, len(h.consumed))
 	}
 }
 
