@@ -62,6 +62,7 @@ The binary exposes these subcommands:
 | `MQTT_USERNAME` | `telemetry-ingest` | MQTT user of the ingest component |
 | `MQTT_PASSWORD` | — | MQTT password; required by `ingest` |
 | `MQTT_CLIENT_ID` | `telemetry-ingest-<hostname>` | MQTT session identity; stable across restarts and unique per instance |
+| `MQTT_SHARED_SUBSCRIPTION` | `false` | Join the shared subscription, so that several ingest instances split the readings ([ADR-0026](https://github.com/veritrace-platform/veritrace/blob/main/docs/adr/0026-durable-ingest-subscription.md)) |
 | `JWKS_URL` | — | core's `/.well-known/jwks.json`, whose keys verify access tokens |
 | `WS_ALLOWED_ORIGINS` | — | Origins, besides the gateway's own, from which browsers may open the WebSocket; comma-separated |
 
@@ -72,7 +73,7 @@ and `COMPONENTS` selects the ones an instance runs.
 
 | Component | Consumes | Produces | Work |
 | --- | --- | --- | --- |
-| `ingest` | MQTT `$share/telemetry-ingest/veritrace/v1/devices/+/telemetry` | `iot.telemetry.raw` | Validates device readings and forwards the accepted ones. A message is acknowledged to the broker after Kafka acknowledges its reading. |
+| `ingest` | MQTT `veritrace/v1/devices/+/telemetry` | `iot.telemetry.raw` | Validates device readings and forwards the accepted ones. A message is acknowledged to the broker after Kafka acknowledges its reading. |
 | `processor` | `iot.telemetry.raw` (group `telemetry-stream-service.processor`) | `iot.telemetry.dlq`, `telemetry.incidents`, `telemetry.forecasts` | Stores readings in the `sensor_readings` hypertable; duplicates are stored once. Records it cannot store go to the dead-letter topic. Runs the breach rules per SSCC and records incidents with their hashes; forecasts excursions and records warnings with their outcomes; assesses the shelf life that a breach costs. |
 | `processor` | `shipment.events` (group `telemetry-stream-service.projection`) | `telemetry.incidents`, `telemetry.forecasts` | Keeps `shipment_projection`: status, temperature bounds, lot dates and Q10, participant tenants, and assigned driver of each shipment. When a shipment is delivered, cancelled, or recalled, resolves its open incident and closes its open warning. |
 | every instance | `telemetry.incidents`, `telemetry.forecasts`, `shipment.events`, `iot.telemetry.raw` (a group per instance, from the end) | — | Feeds the WebSocket hub: breaches, warnings, shelf-life alerts, and recalls for the users who may view the shipment, live readings for subscribers. |

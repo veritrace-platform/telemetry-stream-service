@@ -3,10 +3,10 @@
 -- refused by the partial unique index and changes nothing either.
 INSERT INTO telemetry.excursion_warnings (
     id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute,
-    predicted_excursion_at)
+    predicted_excursion_at, door_open)
 VALUES (
     @id, @sscc, @shipment_id, @device_id, @issued_at, @bound, @bound_celsius, @temperature_celsius,
-    @slope_celsius_per_minute, @predicted_excursion_at)
+    @slope_celsius_per_minute, @predicted_excursion_at, @door_open)
 ON CONFLICT DO NOTHING;
 
 -- name: OpenWarning :one

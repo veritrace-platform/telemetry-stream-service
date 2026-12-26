@@ -23,6 +23,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 
 var columns = []string{
 	"recorded_at", "sscc", "device_id", "temperature_celsius", "humidity_percent", "latitude", "longitude", "received_at",
+	"door_open",
 }
 
 // Insert stores the readings that are not stored yet and returns how many were new. The batch is copied into a
@@ -48,15 +49,17 @@ func (s *Store) Insert(ctx context.Context, readings []Reading) (int64, error) {
 		pgx.CopyFromSlice(len(readings), func(i int) ([]any, error) {
 			r := readings[i]
 			return []any{r.RecordedAt, r.SSCC, r.DeviceID, r.TemperatureCelsius, r.HumidityPercent, r.Latitude,
-				r.Longitude, r.ReceivedAt}, nil
+				r.Longitude, r.ReceivedAt, r.DoorOpen}, nil
 		}),
 	); err != nil {
 		return 0, fmt.Errorf("copy readings: %w", err)
 	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO telemetry.sensor_readings (
-			recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at)
-		SELECT recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at
+			recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at,
+			door_open)
+		SELECT recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at,
+			door_open
 		FROM reading_staging
 		ON CONFLICT DO NOTHING`)
 	if err != nil {

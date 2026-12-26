@@ -150,7 +150,8 @@ func TestReadings(t *testing.T) {
 		// [from, to): the reading at to is left out.
 		if series.SSCC != s.SSCC || series.Resolution != "raw" || len(series.Items) != 2 ||
 			series.Items[0].TemperatureCelsius != 6 || series.Items[1].TemperatureCelsius != 9.25 ||
-			series.Items[0].DeviceID != "REEFER-0001" || series.Items[0].HumidityPercent != nil {
+			series.Items[0].DeviceID != "REEFER-0001" || series.Items[0].HumidityPercent != nil ||
+			series.Items[0].DoorOpen != nil {
 			t.Errorf("series = %+v", series)
 		}
 	})

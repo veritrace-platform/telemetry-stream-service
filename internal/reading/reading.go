@@ -48,6 +48,8 @@ type Reading struct {
 	TemperatureCelsius float64
 	// HumidityPercent has two decimals; nil when the device has no humidity sensor.
 	HumidityPercent *float64
+	// DoorOpen is the state of the load space's door; nil when the device has no door sensor.
+	DoorOpen *bool
 	// Latitude and Longitude have six decimals.
 	Latitude  float64
 	Longitude float64
@@ -143,6 +145,7 @@ type devicePayload struct {
 	Timestamp   *int64   `json:"ts"` // Unix epoch milliseconds
 	Temperature *float64 `json:"temperature_c"`
 	Humidity    *float64 `json:"humidity_pct"`
+	DoorOpen    *bool    `json:"door_open"`
 	Latitude    *float64 `json:"lat"`
 	Longitude   *float64 `json:"lng"`
 }
@@ -171,6 +174,7 @@ func FromDevice(topic string, payload []byte, receivedAt time.Time) (Reading, er
 		ReceivedAt:         receivedAt.UTC(),
 		TemperatureCelsius: *p.Temperature,
 		HumidityPercent:    p.Humidity,
+		DoorOpen:           p.DoorOpen,
 		Latitude:           *p.Latitude,
 		Longitude:          *p.Longitude,
 	}.round()
@@ -188,6 +192,7 @@ type record struct {
 	ReceivedAt         *string  `json:"received_at"`
 	TemperatureCelsius *float64 `json:"temperature_celsius"`
 	HumidityPercent    *float64 `json:"humidity_percent"`
+	DoorOpen           *bool    `json:"door_open"`
 	Latitude           *float64 `json:"latitude"`
 	Longitude          *float64 `json:"longitude"`
 }
@@ -198,7 +203,7 @@ func (r Reading) MarshalJSON() ([]byte, error) {
 	return json.Marshal(record{
 		DeviceID: &r.DeviceID, SSCC: &r.SSCC, RecordedAt: &recordedAt, ReceivedAt: &receivedAt,
 		TemperatureCelsius: &r.TemperatureCelsius, HumidityPercent: r.HumidityPercent,
-		Latitude: &r.Latitude, Longitude: &r.Longitude,
+		DoorOpen: r.DoorOpen, Latitude: &r.Latitude, Longitude: &r.Longitude,
 	})
 }
 
@@ -229,6 +234,7 @@ func Decode(data []byte) (Reading, error) {
 		ReceivedAt:         receivedAt.UTC(),
 		TemperatureCelsius: *rec.TemperatureCelsius,
 		HumidityPercent:    rec.HumidityPercent,
+		DoorOpen:           rec.DoorOpen,
 		Latitude:           *rec.Latitude,
 		Longitude:          *rec.Longitude,
 	}.round()

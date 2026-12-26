@@ -23,7 +23,7 @@ func Between(ctx context.Context, db queries.DBTX, sscc string, from, before tim
 		readings[i] = Reading{
 			DeviceID: r.DeviceID, SSCC: r.Sscc, RecordedAt: r.RecordedAt, ReceivedAt: r.ReceivedAt,
 			TemperatureCelsius: r.TemperatureCelsius, HumidityPercent: r.HumidityPercent, Latitude: r.Latitude,
-			Longitude: r.Longitude,
+			Longitude: r.Longitude, DoorOpen: r.DoorOpen,
 		}
 	}
 	return readings, nil
