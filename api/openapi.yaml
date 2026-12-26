@@ -561,7 +561,7 @@ components:
           minimum: 0
     Reading:
       type: object
-      required: [recorded_at, device_id, temperature_celsius, humidity_percent, latitude, longitude]
+      required: [recorded_at, device_id, temperature_celsius, humidity_percent, door_open, latitude, longitude]
       properties:
         recorded_at:
           type: string
@@ -573,6 +573,9 @@ components:
           type: number
         humidity_percent:
           type: [number, "null"]
+        door_open:
+          type: [boolean, "null"]
+          description: Whether the door of the load space was open; `null` for a device without a door sensor.
         latitude:
           type: number
         longitude:
@@ -717,7 +720,7 @@ components:
       type: object
       description: |
         An excursion warning (`docs/domain/cold-chain-monitoring.md` §7): issued when the temperature trend reaches a
-        bound within 10 minutes, and closed as `BREACHED` (a breach was confirmed while it was open), `CLEARED` (the
+        bound within 10 minutes, or within a minute after the door was open, and closed as `BREACHED` (a breach was confirmed while it was open), `CLEARED` (the
         trend turned), or `INCONCLUSIVE` (the shipment stopped being monitored).
       required:
         - id
@@ -730,6 +733,7 @@ components:
         - temperature_celsius
         - slope_celsius_per_minute
         - predicted_excursion_at
+        - door_open
         - closed_at
         - outcome
         - incident_id
@@ -762,10 +766,15 @@ components:
           description: The temperature of the reading that issued the warning.
         slope_celsius_per_minute:
           type: number
-          description: The slope of the trend; positive toward `MAX`, negative toward `MIN`.
+          description: The slope of the trend that gives the predicted time; positive toward `MAX`, negative toward `MIN`.
         predicted_excursion_at:
           type: string
           format: date-time
+        door_open:
+          type: boolean
+          description: |
+            Whether the door of the load space was open in the two minutes before the warning, which explains the rise.
+            Such a warning is issued only once the bound is at most a minute away.
         closed_at:
           type: [string, "null"]
           format: date-time
@@ -1286,6 +1295,7 @@ components:
         - temperature_celsius
         - slope_celsius_per_minute
         - predicted_excursion_at
+        - door_open
         - product_name
         - gtin
       properties:
@@ -1313,6 +1323,11 @@ components:
         predicted_excursion_at:
           type: string
           format: date-time
+        door_open:
+          type: boolean
+          description: |
+            Whether the door of the load space was open in the two minutes before the warning, which explains the rise.
+            Such a warning is issued only once the bound is at most a minute away.
         product_name:
           type: string
         gtin:
@@ -1401,7 +1416,7 @@ components:
     NotificationReading:
       type: object
       description: "`telemetry.reading`: a reading of a subscribed SSCC, as it is recorded (`messaging.md` §4)."
-      required: [device_id, sscc, recorded_at, temperature_celsius, humidity_percent, latitude, longitude]
+      required: [device_id, sscc, recorded_at, temperature_celsius, humidity_percent, door_open, latitude, longitude]
       properties:
         device_id:
           type: string
@@ -1414,6 +1429,9 @@ components:
           type: number
         humidity_percent:
           type: [number, "null"]
+        door_open:
+          type: [boolean, "null"]
+          description: Whether the door of the load space was open; `null` for a device without a door sensor.
         latitude:
           type: number
         longitude:

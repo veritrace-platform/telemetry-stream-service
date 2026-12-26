@@ -24,7 +24,7 @@ SET closed_at = GREATEST(w.issued_at, COALESCE((
     updated_at = now()
 WHERE w.sscc = $2
   AND w.closed_at IS NULL
-RETURNING id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at
+RETURNING id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at, door_open
 `
 
 type CloseAtShipmentEndParams struct {
@@ -54,6 +54,7 @@ func (q *Queries) CloseAtShipmentEnd(ctx context.Context, arg CloseAtShipmentEnd
 		&i.LeadTimeSeconds,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DoorOpen,
 	)
 	return i, err
 }
@@ -68,7 +69,7 @@ SET closed_at = $1,
 WHERE sscc = $4
   AND closed_at IS NULL
   AND issued_at <= $3::timestamptz
-RETURNING id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at
+RETURNING id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at, door_open
 `
 
 type CloseBreachedParams struct {
@@ -105,6 +106,7 @@ func (q *Queries) CloseBreached(ctx context.Context, arg CloseBreachedParams) (T
 		&i.LeadTimeSeconds,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DoorOpen,
 	)
 	return i, err
 }
@@ -116,7 +118,7 @@ SET closed_at = $1,
     updated_at = now()
 WHERE id = $3
   AND closed_at IS NULL
-RETURNING id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at
+RETURNING id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at, door_open
 `
 
 type CloseWarningParams struct {
@@ -146,6 +148,7 @@ func (q *Queries) CloseWarning(ctx context.Context, arg CloseWarningParams) (Tel
 		&i.LeadTimeSeconds,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DoorOpen,
 	)
 	return i, err
 }
@@ -153,10 +156,10 @@ func (q *Queries) CloseWarning(ctx context.Context, arg CloseWarningParams) (Tel
 const insertWarning = `-- name: InsertWarning :execrows
 INSERT INTO telemetry.excursion_warnings (
     id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute,
-    predicted_excursion_at)
+    predicted_excursion_at, door_open)
 VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10)
+    $9, $10, $11)
 ON CONFLICT DO NOTHING
 `
 
@@ -171,6 +174,7 @@ type InsertWarningParams struct {
 	TemperatureCelsius    float64
 	SlopeCelsiusPerMinute float64
 	PredictedExcursionAt  time.Time
+	DoorOpen              bool
 }
 
 // A warning issued again, when a batch is processed again, is inserted once. A second open warning of the SSCC is
@@ -187,6 +191,7 @@ func (q *Queries) InsertWarning(ctx context.Context, arg InsertWarningParams) (i
 		arg.TemperatureCelsius,
 		arg.SlopeCelsiusPerMinute,
 		arg.PredictedExcursionAt,
+		arg.DoorOpen,
 	)
 	if err != nil {
 		return 0, err
@@ -195,7 +200,7 @@ func (q *Queries) InsertWarning(ctx context.Context, arg InsertWarningParams) (i
 }
 
 const openWarning = `-- name: OpenWarning :one
-SELECT id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at
+SELECT id, sscc, shipment_id, device_id, issued_at, bound, bound_celsius, temperature_celsius, slope_celsius_per_minute, predicted_excursion_at, closed_at, outcome, incident_id, lead_time_seconds, created_at, updated_at, door_open
 FROM telemetry.excursion_warnings
 WHERE sscc = $1
   AND closed_at IS NULL
@@ -221,12 +226,13 @@ func (q *Queries) OpenWarning(ctx context.Context, sscc string) (TelemetryExcurs
 		&i.LeadTimeSeconds,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DoorOpen,
 	)
 	return i, err
 }
 
 const shipmentWarnings = `-- name: ShipmentWarnings :many
-SELECT w.id, w.sscc, w.shipment_id, w.device_id, w.issued_at, w.bound, w.bound_celsius, w.temperature_celsius, w.slope_celsius_per_minute, w.predicted_excursion_at, w.closed_at, w.outcome, w.incident_id, w.lead_time_seconds, w.created_at, w.updated_at, p.product_name, p.gtin, p.lot_number
+SELECT w.id, w.sscc, w.shipment_id, w.device_id, w.issued_at, w.bound, w.bound_celsius, w.temperature_celsius, w.slope_celsius_per_minute, w.predicted_excursion_at, w.closed_at, w.outcome, w.incident_id, w.lead_time_seconds, w.created_at, w.updated_at, w.door_open, p.product_name, p.gtin, p.lot_number
 FROM telemetry.excursion_warnings w
 JOIN telemetry.shipment_projection p ON p.sscc = w.sscc
 WHERE w.sscc = $1
@@ -275,6 +281,7 @@ func (q *Queries) ShipmentWarnings(ctx context.Context, arg ShipmentWarningsPara
 			&i.TelemetryExcursionWarning.LeadTimeSeconds,
 			&i.TelemetryExcursionWarning.CreatedAt,
 			&i.TelemetryExcursionWarning.UpdatedAt,
+			&i.TelemetryExcursionWarning.DoorOpen,
 			&i.ProductName,
 			&i.Gtin,
 			&i.LotNumber,
@@ -290,7 +297,7 @@ func (q *Queries) ShipmentWarnings(ctx context.Context, arg ShipmentWarningsPara
 }
 
 const visibleWarnings = `-- name: VisibleWarnings :many
-SELECT w.id, w.sscc, w.shipment_id, w.device_id, w.issued_at, w.bound, w.bound_celsius, w.temperature_celsius, w.slope_celsius_per_minute, w.predicted_excursion_at, w.closed_at, w.outcome, w.incident_id, w.lead_time_seconds, w.created_at, w.updated_at, p.product_name, p.gtin, p.lot_number
+SELECT w.id, w.sscc, w.shipment_id, w.device_id, w.issued_at, w.bound, w.bound_celsius, w.temperature_celsius, w.slope_celsius_per_minute, w.predicted_excursion_at, w.closed_at, w.outcome, w.incident_id, w.lead_time_seconds, w.created_at, w.updated_at, w.door_open, p.product_name, p.gtin, p.lot_number
 FROM telemetry.excursion_warnings w
 JOIN telemetry.shipment_projection p ON p.sscc = w.sscc
 WHERE p.participant_tenant_ids @> ARRAY[$1::uuid]
@@ -351,6 +358,7 @@ func (q *Queries) VisibleWarnings(ctx context.Context, arg VisibleWarningsParams
 			&i.TelemetryExcursionWarning.LeadTimeSeconds,
 			&i.TelemetryExcursionWarning.CreatedAt,
 			&i.TelemetryExcursionWarning.UpdatedAt,
+			&i.TelemetryExcursionWarning.DoorOpen,
 			&i.ProductName,
 			&i.Gtin,
 			&i.LotNumber,

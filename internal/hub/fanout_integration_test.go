@@ -105,7 +105,7 @@ func TestFanout(t *testing.T) {
 		var data map[string]any
 		_ = json.Unmarshal(m.Data, &data)
 		if data["device_id"] != "REEFER-0001" || data["temperature_celsius"] != 5.25 || data["received_at"] != nil ||
-			data["recorded_at"] != r.RecordedAt.Format(reading.TimeLayout) || len(data) != 7 {
+			data["recorded_at"] != r.RecordedAt.Format(reading.TimeLayout) || len(data) != 8 {
 			t.Errorf("reading = %v", data)
 		}
 	})

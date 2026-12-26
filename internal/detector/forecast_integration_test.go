@@ -26,6 +26,8 @@ type segment struct {
 	duration time.Duration
 	from, to float64
 	step     time.Duration
+	// door is the state that the door sensor reports; nil without a sensor.
+	door *bool
 }
 
 // journey returns the readings of an SSCC through segments, from start, one every 5 s unless a segment says
@@ -44,6 +46,7 @@ func journey(sscc string, start time.Time, segments ...segment) []reading.Readin
 			rs = append(rs, reading.Reading{
 				DeviceID: "SIM-1", SSCC: sscc, RecordedAt: at, ReceivedAt: at.Add(300 * time.Millisecond),
 				TemperatureCelsius: float64(int(c*100+0.5)) / 100, Latitude: 10.87, Longitude: 106.8,
+				DoorOpen: s.door,
 			})
 			at = at.Add(step)
 		}
@@ -133,7 +136,38 @@ func TestForecast(t *testing.T) {
 		}
 	})
 
-	t.Run("a door opening is warned and cleared", func(t *testing.T) {
+	t.Run("a door left open is warned a minute ahead", func(t *testing.T) {
+		const sscc = "089300010000000391"
+		open, shut := true, false
+		h.db.Project(t, dbtest.Shipment{SSCC: sscc})
+		readings := journey(sscc, start,
+			segment{duration: 10 * time.Minute, from: 4.5, to: 4.5, door: &shut},
+			// A delivery: the trend points at 8 °C, but the door is closed again in time.
+			segment{duration: 2 * time.Minute, from: 4.5, to: 6, door: &open},
+			segment{duration: 2 * time.Minute, from: 6, to: 4.5, door: &shut},
+			segment{duration: 10 * time.Minute, from: 4.5, to: 4.5, door: &shut},
+			segment{duration: 8 * time.Minute, from: 4.5, to: 10.5, door: &open},
+		)
+		// A restart while the door is open keeps the door state, which the database holds.
+		restart := len(readings) - 70
+		h.processInBatches(t, readings[:restart])
+		h.detector.Reset()
+		h.processInBatches(t, readings[restart:])
+		events := h.forecasts(t, sscc)
+		if got := types(events); len(got) != 2 || got[0] != warning.TypeIssued || got[1] != warning.TypeClosed {
+			t.Fatalf("events = %v, want one warning, issued then closed", got)
+		}
+		var issued warning.Issue
+		var closed warning.Closure
+		_ = json.Unmarshal(events[0].Data, &issued)
+		_ = json.Unmarshal(events[1].Data, &closed)
+		if !issued.DoorOpen || issued.TemperatureCelsius < 7 || closed.Outcome != warning.Breached ||
+			closed.LeadTimeSeconds == nil || *closed.LeadTimeSeconds < 20 || *closed.LeadTimeSeconds > 75 {
+			t.Errorf("issued %+v, closed %+v", issued, closed)
+		}
+	})
+
+	t.Run("a door opening without a door sensor is warned and cleared", func(t *testing.T) {
 		const sscc = "089300010000000087"
 		h.db.Project(t, dbtest.Shipment{SSCC: sscc})
 		h.processInBatches(t, journey(sscc, start,

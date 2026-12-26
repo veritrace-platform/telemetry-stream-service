@@ -19,7 +19,7 @@ func sample() warning.Warning {
 	issued := time.Date(2026, 9, 1, 14, 26, 40, 0, time.UTC)
 	return warning.FromForecast(forecast.Warning{
 		IssuedAt: issued, DeviceID: "REEFER-0001", TemperatureCelsius: 6.4, Bound: forecast.Max, BoundCelsius: 8,
-		SlopeCelsiusPerMinute: 0.62, PredictedExcursionAt: issued.Add(155 * time.Second),
+		SlopeCelsiusPerMinute: 0.62, PredictedExcursionAt: issued.Add(155 * time.Second), DoorOpen: true,
 	}, sscc, uuid.MustParse("0192f7a4-7c3e-7d2a-9b1e-3f4a5b6c7da0"))
 }
 
@@ -31,7 +31,7 @@ func TestIDsAreDerived(t *testing.T) {
 	if w.ID == warning.NewID(sscc, w.IssuedAt.Add(time.Millisecond)) {
 		t.Error("two issue times give one ID")
 	}
-	if back := w.Forecast(); back.IssuedAt != w.IssuedAt || back.Bound != forecast.Max || back.PredictedExcursionAt != w.PredictedExcursionAt {
+	if back := w.Forecast(); back.IssuedAt != w.IssuedAt || back.Bound != forecast.Max || back.PredictedExcursionAt != w.PredictedExcursionAt || !back.DoorOpen {
 		t.Errorf("Forecast() = %+v", back)
 	}
 }
@@ -52,7 +52,8 @@ func TestIssuedEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if data["warning_id"] != w.ID.String() || data["bound"] != "MAX" || data["issued_at"] != "2026-09-01T14:26:40.000Z" ||
-		data["predicted_excursion_at"] != "2026-09-01T14:29:15.000Z" || data["slope_celsius_per_minute"] != 0.62 || len(data) != 10 {
+		data["predicted_excursion_at"] != "2026-09-01T14:29:15.000Z" || data["slope_celsius_per_minute"] != 0.62 ||
+		data["door_open"] != true || len(data) != 11 {
 		t.Errorf("data = %v", data)
 	}
 	record, err := warning.Record(e, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")

@@ -20,7 +20,7 @@ func ptr[T any](v T) *T { return &v }
 
 func TestFromDevice(t *testing.T) {
 	payload := `{"sscc":"089300010000000018","ts":1788273000123,"temperature_c":9.4,"humidity_pct":65.2,` +
-		`"lat":10.8705,"lng":106.8035,"firmware":"2.1"}`
+		`"door_open":true,"lat":10.8705,"lng":106.8035,"firmware":"2.1"}`
 	got, err := reading.FromDevice(topic, []byte(payload), receivedAt)
 	if err != nil {
 		t.Fatalf("FromDevice() error = %v", err)
@@ -28,7 +28,8 @@ func TestFromDevice(t *testing.T) {
 	want := reading.Reading{
 		DeviceID: "REEFER-0001", SSCC: sscc,
 		RecordedAt: time.Date(2026, 9, 1, 14, 30, 0, 123_000_000, time.UTC), ReceivedAt: receivedAt,
-		TemperatureCelsius: 9.4, HumidityPercent: ptr(65.2), Latitude: 10.8705, Longitude: 106.8035,
+		TemperatureCelsius: 9.4, HumidityPercent: ptr(65.2), DoorOpen: ptr(true), Latitude: 10.8705,
+		Longitude: 106.8035,
 	}
 	assertReading(t, got, want)
 }
@@ -46,13 +47,13 @@ func TestFromDeviceRoundsToStoredPrecision(t *testing.T) {
 	}
 }
 
-func TestFromDeviceWithoutHumidity(t *testing.T) {
+func TestFromDeviceWithoutOptionalSensors(t *testing.T) {
 	payload := `{"sscc":"089300010000000018","ts":1788273000123,"temperature_c":-18,"lat":0,"lng":0}`
 	got, err := reading.FromDevice(topic, []byte(payload), receivedAt)
 	if err != nil {
 		t.Fatalf("FromDevice() error = %v", err)
 	}
-	if got.HumidityPercent != nil || got.TemperatureCelsius != -18 {
+	if got.HumidityPercent != nil || got.DoorOpen != nil || got.TemperatureCelsius != -18 {
 		t.Errorf("FromDevice() = %+v", got)
 	}
 }
@@ -75,6 +76,9 @@ func TestFromDeviceRejects(t *testing.T) {
 		{"fractional timestamp", topic, `{"sscc":"089300010000000018","ts":1788273000.5,"temperature_c":9.4,"lat":1,"lng":1}`,
 			reading.ReasonMalformed},
 		{"string temperature", topic, `{"sscc":"089300010000000018","ts":1788273000123,"temperature_c":"9.4","lat":1,"lng":1}`,
+			reading.ReasonMalformed},
+		{"door state as a number", topic,
+			`{"sscc":"089300010000000018","ts":1788273000123,"temperature_c":9.4,"door_open":1,"lat":1,"lng":1}`,
 			reading.ReasonMalformed},
 		{"other topic", "veritrace/v1/devices/REEFER-0001/status", valid(ts), reading.ReasonMalformed},
 		{"nested device topic", "veritrace/v1/devices/a/b/telemetry", valid(ts), reading.ReasonDeviceID},
@@ -141,7 +145,7 @@ func TestRawRecordRoundTrip(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 	const want = `{"device_id":"REEFER-0001","sscc":"089300010000000018","recorded_at":"2026-09-01T14:30:00.123Z",` +
-		`"received_at":"2026-09-01T14:30:00.410Z","temperature_celsius":5.5,"humidity_percent":null,` +
+		`"received_at":"2026-09-01T14:30:00.410Z","temperature_celsius":5.5,"humidity_percent":null,"door_open":null,` +
 		`"latitude":10.87,"longitude":106.8}`
 	if string(data) != want {
 		t.Errorf("Marshal() =\n%s\nwant\n%s", data, want)
@@ -162,6 +166,7 @@ func TestDecodeContractExample(t *testing.T) {
 		"received_at": "2026-09-01T14:30:00.410Z",
 		"temperature_celsius": 9.4,
 		"humidity_percent": 65.2,
+		"door_open": false,
 		"latitude": 10.8705,
 		"longitude": 106.8035
 	}`))
@@ -171,7 +176,8 @@ func TestDecodeContractExample(t *testing.T) {
 	assertReading(t, got, reading.Reading{
 		DeviceID: "REEFER-0001", SSCC: sscc,
 		RecordedAt: time.Date(2026, 9, 1, 14, 30, 0, 123_000_000, time.UTC), ReceivedAt: receivedAt,
-		TemperatureCelsius: 9.4, HumidityPercent: ptr(65.2), Latitude: 10.8705, Longitude: 106.8035,
+		TemperatureCelsius: 9.4, HumidityPercent: ptr(65.2), DoorOpen: ptr(false), Latitude: 10.8705,
+		Longitude: 106.8035,
 	})
 }
 
@@ -213,17 +219,20 @@ func TestDeviceTopic(t *testing.T) {
 
 func assertReading(t *testing.T, got, want reading.Reading) {
 	t.Helper()
-	humidity := func(h *float64) any {
-		if h == nil {
-			return nil
-		}
-		return *h
-	}
 	if got.DeviceID != want.DeviceID || got.SSCC != want.SSCC || !got.RecordedAt.Equal(want.RecordedAt) ||
 		!got.ReceivedAt.Equal(want.ReceivedAt) || got.TemperatureCelsius != want.TemperatureCelsius ||
-		humidity(got.HumidityPercent) != humidity(want.HumidityPercent) || got.Latitude != want.Latitude ||
+		value(got.HumidityPercent) != value(want.HumidityPercent) || value(got.DoorOpen) != value(want.DoorOpen) ||
+		got.Latitude != want.Latitude ||
 		got.Longitude != want.Longitude {
-		t.Errorf("reading = %+v (humidity %v), want %+v (humidity %v)", got, humidity(got.HumidityPercent), want,
-			humidity(want.HumidityPercent))
+		t.Errorf("reading = %+v (humidity %v, door open %v), want %+v (humidity %v, door open %v)", got,
+			value(got.HumidityPercent), value(got.DoorOpen), want, value(want.HumidityPercent), value(want.DoorOpen))
 	}
+}
+
+// value returns what an optional value points to, or nil.
+func value[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }

@@ -1,6 +1,6 @@
 -- name: ReadingsBetween :many
 -- Readings of an SSCC in [from, before), oldest first; devices break ties in a fixed order.
-SELECT recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at
+SELECT recorded_at, sscc, device_id, temperature_celsius, humidity_percent, latitude, longitude, received_at, door_open
 FROM telemetry.sensor_readings
 WHERE sscc = @sscc
   AND recorded_at >= @from_time

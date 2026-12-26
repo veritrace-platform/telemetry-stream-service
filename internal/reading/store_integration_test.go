@@ -48,9 +48,9 @@ func TestStore(t *testing.T) {
 
 	t.Run("stores every value", func(t *testing.T) {
 		const sscc = "089345670000000017"
-		humidity := 65.2
+		humidity, doorOpen := 65.2, true
 		r := at(sscc, "REEFER-0001", 0, -18.75)
-		r.HumidityPercent = &humidity
+		r.HumidityPercent, r.DoorOpen = &humidity, &doorOpen
 		if _, err := store.Insert(t.Context(), []reading.Reading{r, at(sscc, "REEFER-0001", time.Minute, 2)}); err != nil {
 			t.Fatalf("Insert() error = %v", err)
 		}
@@ -59,17 +59,24 @@ func TestStore(t *testing.T) {
 			deviceID               string
 			temperature, lat, lng  float64
 			storedHumidity         *float64
+			storedDoor             *bool
 		)
 		err := db.Owner.QueryRow(t.Context(), `
-			SELECT recorded_at, received_at, device_id, temperature_celsius, humidity_percent, latitude, longitude
+			SELECT recorded_at, received_at, device_id, temperature_celsius, humidity_percent, latitude, longitude, door_open
 			FROM telemetry.sensor_readings WHERE sscc = $1 ORDER BY recorded_at LIMIT 1`, sscc,
-		).Scan(&recordedAt, &receivedAt, &deviceID, &temperature, &storedHumidity, &lat, &lng)
+		).Scan(&recordedAt, &receivedAt, &deviceID, &temperature, &storedHumidity, &lat, &lng, &storedDoor)
 		if err != nil {
 			t.Fatalf("select: %v", err)
 		}
 		if !recordedAt.Equal(r.RecordedAt) || !receivedAt.Equal(r.ReceivedAt) || deviceID != r.DeviceID ||
-			temperature != -18.75 || storedHumidity == nil || *storedHumidity != 65.2 || lat != 10.8705 || lng != 106.8035 {
-			t.Errorf("stored %v %v %s %v %v %v %v", recordedAt, receivedAt, deviceID, temperature, storedHumidity, lat, lng)
+			temperature != -18.75 || storedHumidity == nil || *storedHumidity != 65.2 || lat != 10.8705 || lng != 106.8035 ||
+			storedDoor == nil || !*storedDoor {
+			t.Errorf("stored %v %v %s %v %v %v %v %v", recordedAt, receivedAt, deviceID, temperature, storedHumidity, lat,
+				lng, storedDoor)
+		}
+		read, err := reading.Between(t.Context(), db.App, sscc, r.RecordedAt, r.RecordedAt.Add(2*time.Minute))
+		if err != nil || len(read) != 2 || read[0].DoorOpen == nil || !*read[0].DoorOpen || read[1].DoorOpen != nil {
+			t.Errorf("Between() = %+v, %v; want the door open, then no door state", read, err)
 		}
 	})
 

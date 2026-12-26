@@ -405,7 +405,9 @@ func (b *batch) add(e envelope.Event, topic string, in Input) error {
 
 // forecastReading returns a stored reading as the forecaster sees it.
 func forecastReading(r reading.Reading) forecast.Reading {
-	return forecast.Reading{At: r.RecordedAt, Celsius: r.TemperatureCelsius, DeviceID: r.DeviceID}
+	return forecast.Reading{
+		At: r.RecordedAt, Celsius: r.TemperatureCelsius, DeviceID: r.DeviceID, DoorOpen: r.DoorOpen != nil && *r.DoorOpen,
+	}
 }
 
 // childTrace continues the reading's trace, or starts one for a reading read back from the database.

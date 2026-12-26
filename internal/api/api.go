@@ -131,6 +131,7 @@ type Reading struct {
 	DeviceID           string    `json:"device_id"`
 	TemperatureCelsius float64   `json:"temperature_celsius"`
 	HumidityPercent    *float64  `json:"humidity_percent"`
+	DoorOpen           *bool     `json:"door_open"`
 	Latitude           float64   `json:"latitude"`
 	Longitude          float64   `json:"longitude"`
 }
@@ -177,7 +178,8 @@ func (h *Handler) readings(w http.ResponseWriter, r *http.Request) {
 		for i, row := range rows {
 			items[i] = Reading{
 				RecordedAt: row.RecordedAt, DeviceID: row.DeviceID, TemperatureCelsius: row.TemperatureCelsius,
-				HumidityPercent: row.HumidityPercent, Latitude: row.Latitude, Longitude: row.Longitude,
+				HumidityPercent: row.HumidityPercent, DoorOpen: row.DoorOpen, Latitude: row.Latitude,
+				Longitude: row.Longitude,
 			}
 		}
 		series.Items = items

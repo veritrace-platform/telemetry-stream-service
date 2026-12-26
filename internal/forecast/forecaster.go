@@ -10,6 +10,9 @@ type Reading struct {
 	At       time.Time
 	Celsius  float64
 	DeviceID string
+	// DoorOpen reports that the device saw the door of the load space open. Devices without a door sensor leave it
+	// false.
+	DoorOpen bool
 }
 
 // Warning is an open excursion warning.
@@ -20,9 +23,11 @@ type Warning struct {
 	TemperatureCelsius float64
 	Bound              Bound
 	BoundCelsius       float64
-	// SlopeCelsiusPerMinute is the trend's slope, rounded to three decimals.
+	// SlopeCelsiusPerMinute is the slope of the trend that gives PredictedExcursionAt, rounded to three decimals.
 	SlopeCelsiusPerMinute float64
 	PredictedExcursionAt  time.Time
+	// DoorOpen reports that a door open in the trend's window explains the rise.
+	DoorOpen bool
 }
 
 // Decision is what a reading did to the warning of its SSCC.
@@ -47,8 +52,9 @@ type Forecaster struct {
 	// temperatures of the last LevelReadings in-bounds readings, oldest first.
 	window []Point
 	level  []float64
-	// last is the time of the last reading added; zero before the first.
-	last time.Time
+	// last is the time of the last reading added, and doorOpen that of the last one with the door open; each is zero
+	// before the first.
+	last, doorOpen time.Time
 	// pointing counts consecutive readings that point at an excursion of the bound pointingAt.
 	pointing   int
 	pointingAt Bound
@@ -135,6 +141,9 @@ func (f *Forecaster) add(r Reading) bool {
 		f.pointing, f.clearing = 0, 0
 	}
 	f.last = r.At
+	if r.DoorOpen {
+		f.doorOpen = r.At
+	}
 	if !f.bounds.Contains(r.Celsius) {
 		f.window = f.window[:0]
 		return true
@@ -196,15 +205,48 @@ func (f *Forecaster) Current() float64 {
 	return median(values)
 }
 
-// points reports whether a trend points at an excursion of bound, in the time tau (cold-chain-monitoring.md §7.2).
-func (f *Forecaster) points(trend Trend) (Bound, time.Duration, bool) {
+// doorExplains reports whether an open door explains a trend toward bound: the door was open within the trend's window,
+// and the load warms. A door does not make a load too cold.
+func (f *Forecaster) doorExplains(bound Bound) bool {
+	return bound == Max && !f.doorOpen.IsZero() && f.last.Sub(f.doorOpen) <= Window
+}
+
+// arrival returns the trend that times the excursion and the time it takes to reach the bound: the trend of the last
+// minute where that one reaches the bound sooner, else the given one. When a load starts to warm, most of the window
+// still holds the steady readings before it, which flattens the line and puts the excursion too late.
+func (f *Forecaster) arrival(trend Trend, bound Bound) (Trend, time.Duration, bool) {
+	tau, reaches := trend.TimeTo(f.bounds, bound)
+	if recent, ok := FitRecent(f.window); ok && math.Abs(recent.Slope) >= MinSlope {
+		if sooner, ok := recent.TimeTo(f.bounds, bound); ok && (!reaches || sooner < tau) {
+			return recent, sooner, true
+		}
+	}
+	return trend, tau, reaches
+}
+
+// excursion is an excursion that a trend points at.
+type excursion struct {
+	bound Bound
+	// slope is that of the trend that times the excursion, which it reaches in tau.
+	slope    float64
+	tau      time.Duration
+	doorOpen bool
+}
+
+// points reports whether a trend points at an excursion, and at which (cold-chain-monitoring.md §7.2).
+func (f *Forecaster) points(trend Trend) (excursion, bool) {
 	bound, moving := trend.Toward()
 	if !moving || math.Abs(trend.Slope) < MinSlope || math.Abs(trend.TStatistic) < MinTStatistic {
-		return "", 0, false
+		return excursion{}, false
 	}
-	tau, reaches := trend.TimeTo(f.bounds, bound)
-	if !reaches || tau > Horizon {
-		return "", 0, false
+	if tau, reaches := trend.TimeTo(f.bounds, bound); !reaches || tau > Horizon {
+		return excursion{}, false
+	}
+	timing, tau, _ := f.arrival(trend, bound)
+	// People open doors on purpose and close them again, so an open door warns only once little time is left.
+	doorOpen := f.doorExplains(bound)
+	if doorOpen && tau > DoorHorizon {
+		return excursion{}, false
 	}
 	// The temperature has moved away from the operating level toward the bound. A load that recovers toward its
 	// level does not approach the opposite bound, even where a straight line overshoots the level.
@@ -213,30 +255,30 @@ func (f *Forecaster) points(trend Trend) (Bound, time.Duration, bool) {
 		departure = -departure
 	}
 	if departure < MinDeparture {
-		return "", 0, false
+		return excursion{}, false
 	}
-	return bound, tau, true
+	return excursion{bound: bound, slope: timing.Slope, tau: tau, doorOpen: doorOpen}, true
 }
 
 func (f *Forecaster) considerIssue(r Reading, trend Trend) (Decision, Warning) {
-	bound, tau, ok := f.points(trend)
+	e, ok := f.points(trend)
 	if !ok {
 		f.pointing = 0
 		return None, Warning{}
 	}
-	if f.pointing > 0 && f.pointingAt != bound {
+	if f.pointing > 0 && f.pointingAt != e.bound {
 		f.pointing = 0
 	}
 	f.pointing++
-	f.pointingAt = bound
+	f.pointingAt = e.bound
 	if f.pointing < IssueAfter {
 		return None, Warning{}
 	}
 	f.pointing = 0
 	w := Warning{
-		IssuedAt: r.At, DeviceID: r.DeviceID, TemperatureCelsius: r.Celsius, Bound: bound,
-		BoundCelsius: f.bounds.Value(bound), SlopeCelsiusPerMinute: math.Round(trend.Slope*1000) / 1000,
-		PredictedExcursionAt: r.At.Add(tau).Truncate(time.Millisecond),
+		IssuedAt: r.At, DeviceID: r.DeviceID, TemperatureCelsius: r.Celsius, Bound: e.bound,
+		BoundCelsius: f.bounds.Value(e.bound), SlopeCelsiusPerMinute: math.Round(e.slope*1000) / 1000,
+		PredictedExcursionAt: r.At.Add(e.tau).Truncate(time.Millisecond), DoorOpen: e.doorOpen,
 	}
 	f.open = &w
 	return Issue, w
