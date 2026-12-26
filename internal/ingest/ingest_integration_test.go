@@ -137,6 +137,51 @@ func TestBridge(t *testing.T) {
 	})
 }
 
+// TestBridgeSurvivesBrokerRestart checks that no reading is lost when the broker itself restarts: neither those that
+// arrive while the service is away, nor those that arrive before a running service has connected again.
+func TestBridgeSurvivesBrokerRestart(t *testing.T) {
+	broker := mqtttest.StartBroker(t)
+	brokers := kafkatest.Start(t, 1, reading.RawTopic)
+	cfg := ingest.Config{
+		URL: broker.URL, Username: mqtttest.IngestUser, Password: mqtttest.IngestPassword, ClientID: "ingest-test",
+	}
+	start := func(cfg ingest.Config) *running { return start(t, cfg, brokers) }
+	recordedAt := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+	topic := reading.DeviceTopic("REEFER-0001")
+	publish := func(n int) {
+		mqtttest.Publish(t, broker.URL, mqtttest.SimulatorUser, mqtttest.SimulatorPassword, topic,
+			payload(recordedAt.Add(time.Duration(n)*time.Second), float64(n)))
+	}
+	expect := func(n int) {
+		t.Helper()
+		records := kafkatest.Consume(t, brokers, reading.RawTopic, n)
+		if r, err := reading.Decode(records[n-1].Value); err != nil || r.TemperatureCelsius != float64(n) {
+			t.Fatalf("record %d = %+v, %v", n, r, err)
+		}
+	}
+
+	// A session that joined the shared subscription moves to the durable one, and each reading still arrives once.
+	shared := cfg
+	shared.Shared = true
+	bridge := start(shared)
+	publish(1)
+	expect(1)
+	bridge.stop()
+	bridge = start(cfg)
+	publish(2)
+	expect(2)
+
+	bridge.stop()
+	broker.Restart(t)
+	publish(3)
+	start(cfg)
+	expect(3)
+
+	broker.Restart(t)
+	publish(4)
+	expect(4)
+}
+
 // metric reads a counter from a registry: the one with the reason label, or the unlabelled one when reason is "".
 func metric(t *testing.T, registry *prometheus.Registry, name, reason string) float64 {
 	t.Helper()
